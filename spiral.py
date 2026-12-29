@@ -52,6 +52,7 @@ def main():
     score_text, total = compose(params)
     score_path = os.path.join(a.out, "score.txt")
     open(score_path, "w", encoding="utf-8").write(score_text)
+    mid_path = os.path.join(a.out, "song.mid")
     print("[1/3] 引擎+门禁通过：%d 小节 · 0 bad" % total)
 
     from abc_render import main as _am  # noqa
@@ -66,14 +67,17 @@ def main():
         samples = a.samples
         if not samples or not os.path.isdir(samples):
             print("未找到钢琴采样库。请先运行：\n"
-                  "  python render/prepare_salamander_full.py --dest ./salamander\n"
+                  "  python render/fetch_salamander.py --dest ./salamander\n"
                   "或设置 --samples / SALAMANDER_DIR。")
             sys.exit(3)
         import subprocess
+        # 0.2：谱面→MIDI（渲染器音符来自 midi；0.1 误用示例 midi 为音源，已修）
+        from score2mid import score_to_midi
+        n_ev, _ = score_to_midi(score_text.splitlines(), mid_path)
         wav_dir = os.path.join(a.out, "_render")
         cmd = [sys.executable, os.path.join(here, "render", "render_piano.py"),
                "--backend", "sampler", "--samples", samples,
-               "--midi", os.path.join(here, "render", "taihen.mid"),
+               "--midi", mid_path,
                "--score", score_path, "--out", wav_dir,
                "--allow-unverified-samples"]
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8")
@@ -92,7 +96,8 @@ def main():
         "bars": total,
         "gates": {"engine_sum_check": "pass", "abc_measure_check": "pass"},
         "files": {"score.txt": _sha256(score_path),
-                  "score.html": _sha256(html_path)},
+                  "score.html": _sha256(html_path),
+                  "song.mid": _sha256(mid_path) if os.path.isfile(mid_path) else "skipped"},
         "audio": _sha256(wav_path) if wav_path else "skipped",
     }
     json.dump(manifest, open(os.path.join(a.out, "manifest.json"), "w", encoding="utf-8"),

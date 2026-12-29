@@ -52,14 +52,22 @@ LLM 只负责把"轻快高雅"这类需求翻译成受 schema 约束的参数 JS
 ```
 spiral.py                  主入口（一键全链）
 engine/compose_engine.py   参数化作曲引擎 + 守恒门禁
+engine/score2mid.py        谱面→MIDI（斜杠同时击键 / T= 变速 / 音域留痕）
 llm/llm_connect.py         大模型接入层（OpenAI 兼容，输出受 schema 约束）
 render/render_piano.py     48k 多力度采样渲染器
 render/fetch_salamander.py 采样库下载（urllib 断点续传 + md5）+ 制备
-score/abc_render.py        五线谱 HTML 生成器（abcjs）+ 小节守恒验证
+score/abc_render.py        五线谱 HTML 生成器（abcjs，支持和弦/十六分/变速）+ 守恒验证
 tests/selfcheck.py         免 LLM 链路自检
 golden/                    黄金参照《螺旋》谱面 + 五线谱
 examples/golden_params.json 黄金参照参数
 ```
+
+## 更新记录
+
+- **0.2**：修音源接线——0.1 的渲染误把示例《苔痕》midi 当音符源（谱面只管踏板）。
+  现由 `engine/score2mid.py` 从生成谱面直出 MIDI，manifest 含 song.mid 哈希。
+  实测差：0.1 demo=313.7s（苔痕长度）→ 0.2 demo=244.0s / 1048 音（《螺旋》正身）。
+  黄金参照音频请以《螺旋 v6（勘误修正）》为准。
 
 ## 许可
 
