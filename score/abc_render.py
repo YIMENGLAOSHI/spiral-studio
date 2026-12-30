@@ -9,41 +9,51 @@ import argparse
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-DURMAP = {"1/1": "16", "1/2": "8", "1/4": "4", "1/8": "2", "1/16": "1"}
-UNITS = {"16": 16, "8": 8, "4": 4, "2": 2, "1": 1}
+DURMAP = {"1/1": "32", "1/2": "16", "1/4": "8", "1/8": "4", "1/16": "2", "1/32": "1"}
+UNITS = {str(n): n for n in range(1, 33)}
 
 
 def parse_score(path):
-    bars = {"rh": [], "lh": []}
+    bars = {}
+    order = []
     cur = None
     title = "无题"
     tempo = 120
     keyk = "D"
+    keyk_t = (4, 4)
     tempo_marks = {}
-    barcount = {"rh": 0, "lh": 0}
+    barcount = {}
     for line in open(path, encoding="utf-8"):
         line = line.rstrip("\n")
         if line.startswith("# title:"):
             title = line.split(":", 1)[1].strip()
         elif line.startswith("# key:"):
-            m = re.search(r"([A-G][#b]?)\s+major", line)
+            m = re.search(r"([A-G][#b]?)\s+(major|minor)", line)
             if m:
-                keyk = m.group(1)
+                keyk = m.group(1) + ("m" if m.group(2) == "minor" else "")
         elif line.startswith("# voice:"):
             cur = line.split(":", 1)[1].strip()
+            if cur not in bars:
+                bars[cur] = []
+                barcount[cur] = 0
+                order.append(cur)
         elif line.startswith("# tempo:"):
             m = re.search(r"(\d+)\s*$", line)
             if m:
                 tempo = int(m.group(1))
         elif line.startswith("T=") and cur:
-            tempo_marks[barcount[cur]] = int(line[2:].strip())
+            tempo_marks.setdefault(cur, {})[barcount[cur]] = int(line[2:].strip())
+        elif line.startswith("# time:"):
+            m = re.search(r"(\d+)/(\d+)", line)
+            if m:
+                keyk_t = (int(m.group(1)), int(m.group(2)))
         elif cur and not line.startswith("#"):
             if line.strip() == "|":
                 barcount[cur] += 1
                 continue
             if line.strip():
                 bars[cur].append(line.strip())
-    return title, tempo, keyk, bars["rh"], bars["lh"], tempo_marks
+    return title, tempo, keyk, bars, order, tempo_marks, keyk_t
 
 
 def pitch_of(note):
@@ -103,18 +113,19 @@ def voice_bars(blines):
     return out
 
 
-def verify_pages(pages):
+def verify_pages(pages, target=32):
     bad = 0
+    targets = target if isinstance(target, set) else {target}
     for page in pages:
         sums = {}
         for line in page.splitlines():
             if line == "|]":
                 for t in sums.values():
-                    if t != 16:
+                    if t not in targets:
                         bad += 1
                 sums = {}
                 continue
-            m = re.match(r"\[?V:(RH|LH)\]?\s*(.*)", line)
+            m = re.match(r"\[?V:([A-Z0-9]+)\]?\s*(.*)", line)
             if not m:
                 continue
             body = re.sub(r"<[^>]*>", "", m.group(2))      # 和弦时长单独加
@@ -159,35 +170,44 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--bars-per-page", type=int, default=24)
     a = ap.parse_args()
-    title, tempo, keyk, rbs, lbs, tmarks = parse_score(a.score)
-    rh = voice_bars(rbs)
-    lh = voice_bars(lbs)
-    assert len(rh) == len(lh), "声部小节数不一致"
-    n = len(rh)
+    title, tempo, keyk, bars, order, tmarks, keyk_t = parse_score(a.score)
+    target = keyk_t[0] * 32 // keyk_t[1]
+    voiced = [(v, voice_bars(bars[v])) for v in order]
+    lens = set(len(b) for _, b in voiced)
+    assert len(lens) == 1, "声部小节数不一致: %s" % lens
+    n = lens.pop()
     pp = a.bars_per_page
+    CLEF = {"rh": ("RH", "treble", "右手"), "upper": ("UPPER", "treble", "高声部"),
+            "middle": ("MIDDLE", "treble-8", "中声部"), "bass": ("BASS", "bass", "低声部"),
+            "lh": ("LH", "bass", "左手")}
     pages = []
     for i in range(0, n, pp):
         header = ["X:%d" % (i // pp + 1),
                   "T:%s (页 %d/%d)" % (title, i // pp + 1, (n + pp - 1) // pp),
-                  "M:4/4", "L:1/16", "Q:1/4=%d" % tempo, "K:" + keyk,
-                  'V:RH clef=treble name="右手"',
-                  'V:LH clef=bass name="左手"']
+                  "M:%d/%d" % keyk_t, "L:1/32", "Q:1/4=%d" % tempo, "K:" + keyk]
+        for v, _ in voiced:
+            tag, clef, name = CLEF.get(v, (v.upper(), "treble", v))
+            header.append('V:%s clef=%s name="%s"' % (tag, clef, name))
         body = list(header)
-        for k, (rb, lb) in enumerate(zip(rh[i:i + pp], lh[i:i + pp])):
+        for k in range(min(pp, n - i)):
             baridx = i + k
-            if baridx in tmarks:
-                body.append("[V:RH] [Q:1/4=%d]" % tmarks[baridx])
-            body += ["[V:RH] " + rb, "[V:LH] " + lb, "|]"]
+            for v, vb in voiced:
+                tag = CLEF.get(v, (v.upper(),))[0]
+                tm = tmarks.get(v, {}).get(baridx)
+                if tm:
+                    body.append("[V:%s] [Q:1/4=%d]" % (tag, tm))
+                body.append("[V:%s] %s" % (tag, vb[baridx]))
+            body.append("|]")
         pages.append("\n".join(body))
-    bad = verify_pages(pages)
+    bad = verify_pages(pages, {32, target})   # 混拍谱（9/8+4/4）双目标
     if bad:
         print("GATE FAIL: %d 小节拍数不守恒" % bad)
         sys.exit(2)
     html = (HTML.replace("__TITLE__", title)
-                .replace("__META__", "%d 小节 · 4/4 · ♩=%d · 两声部钢琴" % (n, tempo))
+                .replace("__META__", "%d 小节 · %d/%d · ♩=%d · %d 声部" % (n, keyk_t[0], keyk_t[1], tempo, len(order)))
                 .replace("__PAGES__", json.dumps(pages)))
     open(a.out, "w", encoding="utf-8").write(html)
-    print("score OK: %d bars · %d pages · 0 bad · %s" % (n, len(pages), a.out))
+    print("score OK: %d bars · %d voices · %d pages · 0 bad · %s" % (n, len(order), len(pages), a.out))
 
 
 if __name__ == "__main__":

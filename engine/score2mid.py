@@ -46,12 +46,19 @@ def score_to_midi(lines, out_path, default_tempo=120, default_dyn="mf"):
     meta = mid.add_track("meta")
     meta.append(mido.MetaMessage("set_tempo", tempo=mido.bpm2tempo(default_tempo), time=0))
     meta_last = 0
-    tracks = {"rh": mid.add_track("rh"), "lh": mid.add_track("lh")}
-    cursor = {"rh": 0, "lh": 0}
-    cur = "rh"
-    dyn = {kk: LV_VEL[default_dyn] for kk in tracks}
+    # 声部通道泛化：按谱面 # voice: 头动态建轨（赋格 N 声部）
+    voice_names = []
+    for raw in lines:
+        if raw.startswith("# voice:"):
+            voice_names.extend(v.strip() for v in raw.split(":", 1)[1].split(",") if v.strip())
+    if not voice_names:
+        voice_names = ["rh", "lh"]
+    tracks = {vn: mid.add_track(vn) for vn in voice_names}
+    cursor = {vn: 0 for vn in voice_names}
+    dyn = {vn: LV_VEL[default_dyn] for vn in voice_names}
+    last = {vn: 0 for vn in voice_names}
+    cur = voice_names[0]
     n_ev = 0
-    last = {kk: 0 for kk in tracks}   # 每轨最后消息的绝对 tick（mido 用 delta，需逐条换算）
 
     def emit(voice, midis, dur_t, v):
         nonlocal n_ev
@@ -110,14 +117,24 @@ def score_to_midi(lines, out_path, default_tempo=120, default_dyn="mf"):
                     raise SystemExit("音名无法解析: %r in %r" % (g, ln))
                 midis.append(mn)
             dur_s = "1/4"
+            ped = ""
             j = i + 1
             while j < len(toks) and not is_note(toks[j]):
                 if toks[j].startswith("d="):
                     dur_s = toks[j][2:]
                 elif toks[j].startswith("dyn="):
                     dyn[cur] = LV_VEL.get(toks[j][4:], LV_VEL[default_dyn])
+                elif toks[j].startswith("ped="):
+                    ped = toks[j][4:]
                 j += 1
             dt = ticks_of(dur_s)
+            if ped:
+                # 延音踏板（通道消息进 meta 轨；9/8 等复合拍不依赖小节网格推算）
+                pos = cursor[cur]
+                meta.append(mido.Message("control_change", control=64,
+                                         value=127 if ped in ("down", "change") else 0,
+                                         time=max(0, pos - meta_last)))
+                meta_last = pos
             if midis:
                 emit(cur, sorted(midis), dt, dyn[cur])
             else:  # 休止
