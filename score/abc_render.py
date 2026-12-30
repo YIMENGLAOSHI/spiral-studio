@@ -56,6 +56,8 @@ def parse_score(path):
             if line.strip() == "|":
                 barcount[cur] += 1
                 continue
+            if line.strip().startswith(("ped=", "dyn=")):
+                continue          # 独立属性行：不占小节体
             if line.strip():
                 bars[cur].append(line.strip())
     return title, tempo, keyk, bars, order, tempo_marks, kt, times
@@ -78,8 +80,12 @@ def to_abc(token):
     dm = re.search(r"d=(\S+)", token)
     d = DURMAP.get(dm.group(1) if dm else "1/8", "2")
     parts = []
+    tie = False
     for tk in token.split(" "):
         if tk.startswith(("d=", "dyn=", "ped=")):
+            continue
+        if tk == "tie":
+            tie = True
             continue
         for p in tk.split("/"):
             if p and p != "r":
@@ -87,9 +93,9 @@ def to_abc(token):
     if not parts:
         return "z" + d
     if len(parts) == 1:
-        return pitch_of(parts[0]) + d
+        return pitch_of(parts[0]) + d + ("-" if tie else "")
     ps = [pitch_of(p) for p in parts]
-    return "<" + " ".join(ps) + ">" + d
+    return "<" + " ".join(ps) + ">" + d + ("-" if tie else "")
 
 
 def is_cluster(t):
