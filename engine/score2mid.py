@@ -58,6 +58,10 @@ def score_to_midi(lines, out_path, default_tempo=120, default_dyn="mf"):
     dyn = {vn: LV_VEL[default_dyn] for vn in voice_names}
     last = {vn: 0 for vn in voice_names}
     cur = voice_names[0]
+    barpos = {vn: 0 for vn in voice_names}
+    BAR_TICKS = {vn: 4 * PPQ for vn in voice_names}   # 小节线=整音符时长(1920 tick)：4/4=4拍、6/4=6拍皆天然成立
+    global SNAP_WARN
+    SNAP_WARN = []
     n_ev = 0
 
     def emit(voice, midis, dur_t, v):
@@ -93,6 +97,16 @@ def score_to_midi(lines, out_path, default_tempo=120, default_dyn="mf"):
             meta_last = pos
             continue
         if ln == "|":
+            # 小节线：该声部游标吸附到自己的小节网格 tick（每声部独立）；
+            # 欠/越拍超过半拍即报警（写谱 bug 暴露而非静默吞掉）
+            bnew = barpos[cur] + 1
+            tgt = bnew * BAR_TICKS[cur]        # 全小节=1整音符（tick 域）
+            if abs(cursor[cur] - tgt) > BAR_TICKS[cur] // 2:
+                SNAP_WARN.append((cur, bnew, int(cursor[cur] - tgt)))
+            cursor[cur] = tgt
+            if last[cur] > tgt:
+                last[cur] = tgt             # 越拍声部回拉：防下一事件 delta 为负
+            barpos[cur] = bnew
             continue
         # token 流：音符簇（可含/）+ 任意序属性 d= dyn= ped=
         toks = ln.split(" ")
