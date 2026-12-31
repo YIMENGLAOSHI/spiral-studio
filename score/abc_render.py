@@ -11,6 +11,11 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 DURMAP = {"1/1": "32", "1": "32", "1/2": "16", "1/4": "8", "1/8": "4", "1/16": "2", "1/32": "1",
           "3/16": "6", "3/8": "12", "5/16": "10", "7/16": "14", "5/8": "20", "7/8": "28"}
+from fractions import Fraction as _F32
+for _k in range(1, 32):            # 1/32 全网格（32分曲跨界切段的奇数余量）
+    _v = _F32(_k, 32)
+    DURMAP.setdefault(("%d/%d" % (_v.numerator, _v.denominator) if _v.numerator != 1
+                      else "1/%d" % _v.denominator), str(_k))
 UNITS = {str(n): n for n in range(1, 33)}
 
 
