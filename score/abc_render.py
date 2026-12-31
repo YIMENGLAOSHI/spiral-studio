@@ -9,7 +9,8 @@ import argparse
 
 sys.stdout.reconfigure(encoding="utf-8")
 
-DURMAP = {"1/1": "32", "1": "32", "1/2": "16", "1/4": "8", "1/8": "4", "1/16": "2", "1/32": "1"}
+DURMAP = {"1/1": "32", "1": "32", "1/2": "16", "1/4": "8", "1/8": "4", "1/16": "2", "1/32": "1",
+          "3/16": "6", "3/8": "12", "5/16": "10", "7/16": "14", "5/8": "20", "7/8": "28"}
 UNITS = {str(n): n for n in range(1, 33)}
 
 
@@ -57,7 +58,11 @@ def parse_score(path):
                 barcount[cur] += 1
                 continue
             if line.strip().startswith(("ped=", "dyn=")):
-                continue          # 独立属性行：不占小节体
+                # 纯属性行跳过；"dyn=f X4 d=1/4 ..." 带音符的只剥属性头
+                rest = line.strip().split(" ", 1)[1].strip() if " " in line.strip() else ""
+                if rest:
+                    bars[cur].append(rest)
+                continue
             if line.strip():
                 bars[cur].append(line.strip())
     return title, tempo, keyk, bars, order, tempo_marks, kt, times
