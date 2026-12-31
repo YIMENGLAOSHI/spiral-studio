@@ -86,9 +86,16 @@ def pitch_of(note):
     return a + letter.lower() + "," * (4 - octv)
 
 
+TRIPWR = {"1/3": "16", "1/6": "8", "1/12": "4"}   # 三连音: 每音时值→ABC 记写值(3占2)
+
+
 def to_abc(token):
     dm = re.search(r"d=(\S+)", token)
-    d = DURMAP.get(dm.group(1) if dm else "1/8", "2")
+    key = dm.group(1) if dm else "1/8"
+    if key in TRIPWR:                 # 三连音音: 记写值 + 前缀标记(供 voice_bars 组括)
+        d = TRIPWR[key]
+    else:
+        d = DURMAP.get(key, "2")
     parts = []
     tie = False
     for tk in token.split(" "):
@@ -100,12 +107,13 @@ def to_abc(token):
         for p in tk.split("/"):
             if p and p != "r":
                 parts.append(p)
+    trip = key in TRIPWR
     if not parts:
-        return "z" + d
+        return ("Z" if trip else "") + "z" + d      # Z=三连休止占位标记
     if len(parts) == 1:
-        return pitch_of(parts[0]) + d + ("-" if tie else "")
+        return ("@" if trip else "") + pitch_of(parts[0]) + d + ("-" if tie else "")
     ps = [pitch_of(p) for p in parts]
-    return "<" + " ".join(ps) + ">" + d + ("-" if tie else "")
+    return ("<" + " ".join(ps) + ">" + d + ("-" if tie else "")) + ("*" if trip else "")
 
 
 def is_cluster(t):
@@ -130,8 +138,37 @@ def voice_bars(blines):
                 i = j
             else:
                 i += 1
+        seq = _group_triplets(seq)
         out.append(" ".join(seq))
     return out
+
+
+def _group_triplets(seq):
+    """把连续 3 个三连标记(^单音/*和弦/Z休止)折成 (3 组, 去标记."""
+    res = []
+    n = len(seq)
+    i = 0
+    while i < n:
+        tok = seq[i]
+        marked = tok.startswith("@") or tok.startswith("Z") or tok.endswith("*")
+        if marked and i + 2 < n + 0:
+            grp = seq[i:i + 3]
+            def is_trp(x):
+                return x.startswith("@") or x.startswith("Z") or x.endswith("*")
+            if len(grp) == 3 and all(is_trp(x) for x in grp):
+                clean = []
+                for x in grp:
+                    if x.startswith("@") or x.startswith("Z"):
+                        x = x[1:]
+                    if x.endswith("*"):
+                        x = x[:-1]
+                    clean.append(x)
+                res.append("(3" + " ".join(clean))
+                i += 3
+                continue
+        res.append(tok)
+        i += 1
+    return res
 
 
 def verify_pages(pages, default_target, keyk_t):
@@ -159,6 +196,17 @@ def verify_pages(pages, default_target, keyk_t):
             if m.group(2):
                 vtgt[vv] = int(m.group(2)) * 32 // int(m.group(3))
             body = m.group(4)
+            # 三连组 (3a b c：三音合计=两音占位 → 计首两音、消第三音
+            while True:
+                mk = re.search(r"\(3(\S+)\s+(\S+)\s+(\S+)", body)
+                if not mk:
+                    break
+                vals = []
+                for g in mk.groups():
+                    vm = re.search(r"(\d+)$", g)
+                    vals.append(int(vm.group(1)) if vm else 1)
+                keep = "%d" % (vals[0] + vals[1])      # 折叠为两音之和的单休止记值
+                body = body[:mk.start()] + "z" + keep + body[mk.end():]
             tmp = re.sub(r"<[^>]*>", "HIDE", body)   # 和弦簇内音名遮蔽，时长留后
             t = 0
             for grp in re.finditer(r"HIDE(\d+)|(?:z|(?:\^{1,2}|_{1,2})?[A-Ga-g][,']*)(\d+)", tmp):
