@@ -68,6 +68,13 @@ def parse_score(path):
                 if rest:
                     bars[cur].append(rest)
                 continue
+            ms = re.match(r"\[M:(\d+)/(\d+)\]\s*(.*)", line.strip())
+            if ms:
+                # 行内小节换拍(引擎契约: [M:a/b] 前缀行,bar 对齐)
+                times[cur][barcount[cur]] = (int(ms.group(1)), int(ms.group(2)))
+                if ms.group(3):
+                    bars[cur].append(ms.group(3))
+                continue
             if line.strip():
                 bars[cur].append(line.strip())
     return title, tempo, keyk, bars, order, tempo_marks, kt, times
